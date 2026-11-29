@@ -1,6 +1,7 @@
+using System.Buffers;
 using System.Collections.Frozen;
-using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.RegularExpressions;
 
 using HaveIBeenPwned.AddressExtractor.Objects.Readers;
@@ -9,6 +10,10 @@ namespace HaveIBeenPwned.AddressExtractor;
 
 public partial class AddressExtractor
 {
+    private const string DomainAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-";
+    private static readonly SearchValues<char> DomainChars = SearchValues.Create(DomainAlphabet);
+    private static readonly SearchValues<char> AliasChars = SearchValues.Create(DomainAlphabet + "+_");
+
     /// <summary>
     /// Email Regex pattern with simple checks and no backtrack
     /// </summary>
@@ -56,37 +61,75 @@ public partial class AddressExtractor
     internal static HashSet<string> ExtractAddresses(Regex matcher, ReadOnlySpan<char> content, FrozenSet<string>? tlds = null)
     {
         var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var at = content.IndexOf('@');
+        if (at < 0)
+        {
+            return set;
+        }
+
+        if (Ascii.IsValid(content))
+        {
+            do
+            {
+                var start = content[..at].LastIndexOfAnyExcept(AliasChars) + 1;
+                var rest = content[(at + 1)..];
+                if (start != at)
+                {
+                    var length = rest.IndexOfAnyExcept(DomainChars);
+                    if (length < 0)
+                    {
+                        length = rest.Length;
+                    }
+                    if (length >= 3)
+                    {
+                        // The optional escape consumes its letter only if a nonempty alias remains.
+                        if (start > 0 && content[start - 1] == '\\' && at - start > 1
+                            && content[start] is 't' or 'T' or 'r' or 'R' or 'n' or 'N')
+                        {
+                            start++;
+                        }
+                        AddCandidate(content[start..(at + 1 + length)], at - start, set, tlds);
+                        // Even a rejected candidate consumes its entire greedy domain.
+                        rest = rest[length..];
+                    }
+                }
+                content = rest;
+                at = content.IndexOf('@');
+            } while (at >= 0);
+            return set;
+        }
+
         var enumerator = matcher.EnumerateMatches(content);
         while (enumerator.MoveNext())
         {
-            if (TryValidateEmail(content.Slice(enumerator.Current.Index, enumerator.Current.Length), tlds, out var result) && !set.Contains(result))
+            var candidate = content.Slice(enumerator.Current.Index, enumerator.Current.Length);
+            if (candidate[0] == '\\')
             {
-                set.Add(result);
+                candidate = candidate[2..];
             }
+            AddCandidate(candidate, candidate.IndexOf('@'), set, tlds);
         }
 
         return set;
     }
 
-    private static bool TryValidateEmail(ReadOnlySpan<char> match, FrozenSet<string>? tlds, [NotNullWhen(true)] out string? result)
+    private static void AddCandidate(ReadOnlySpan<char> match, int at, HashSet<string> set, FrozenSet<string>? tlds)
     {
-        if (match[0] == '\\')
+        if (match.Length > 255 || at > 64)
         {
-            // Skip the first two characters
-            match = match[2..];
+            return;
         }
 
-        if (EmailValidation.IsValidEmail(match, tlds))
+        Span<char> lower = stackalloc char[match.Length];
+        match.ToLowerInvariant(lower);
+        if (set.Count != 0 && set.GetAlternateLookup<ReadOnlySpan<char>>().Contains(lower))
         {
-            Span<char> lower = stackalloc char[match.Length];
-            match.ToLowerInvariant(lower);
-
-            result = new string(lower);
-            return true;
+            return;
         }
-
-        result = null;
-        return false;
+        if (EmailValidation.IsAliasValid(lower[..at]) && EmailValidation.IsDomainValid(lower[(at + 1)..], tlds))
+        {
+            set.Add(new string(lower));
+        }
     }
 
     #endregion

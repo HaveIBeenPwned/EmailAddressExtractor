@@ -44,7 +44,7 @@ public static class EmailValidation
     public static bool IsDomainValid(ReadOnlySpan<char> domain)
         => IsDomainValid(domain, null);
 
-    private static bool IsDomainValid(ReadOnlySpan<char> domain, FrozenSet<string>? tlds)
+    internal static bool IsDomainValid(ReadOnlySpan<char> domain, FrozenSet<string>? tlds)
     {
         // Domain must have at least three characters
         if (domain.Length < 3)

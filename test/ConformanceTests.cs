@@ -29,6 +29,33 @@ public class ConformanceTests
         CollectionAssert.AreEquivalent(JsonSerializer.Deserialize<string[]>(expected)!, actual.ToArray(), id);
     }
 
+    [TestMethod]
+    public void ScannerAgreesWithGreedyRegexAndWholeAddressValidator()
+    {
+        string[] pieces = [@"\N", @"\t", @"\R", "x", "@", "@ab", "@abc", "@a.org", ";", ".", "+", "_",
+            "ok@example.com", "OK@EXAMPLE.COM", "K", "記", new string('a', 64), new string('x', 65)];
+        var random = new Random(20261130);
+        var matcher = AddressExtractor.CreateMatcher();
+        for (var i = 0; i < 4096; i++)
+        {
+            var input = string.Concat(Enumerable.Range(0, random.Next(2, 24)).Select(_ => pieces[random.Next(pieces.Length)]));
+            var expected = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var match in matcher.EnumerateMatches(input))
+            {
+                var candidate = input.AsSpan(match.Index, match.Length);
+                if (candidate[0] == '\\')
+                {
+                    candidate = candidate[2..];
+                }
+                if (EmailValidation.IsValidEmail(candidate, Tlds))
+                {
+                    expected.Add(candidate.ToString().ToLowerInvariant());
+                }
+            }
+            CollectionAssert.AreEquivalent(expected.ToArray(), AddressExtractor.ExtractAddresses(matcher, input, Tlds).ToArray(), input);
+        }
+    }
+
     private static JsonElement ReadJson(string name) =>
         JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "spec", name)));
 
