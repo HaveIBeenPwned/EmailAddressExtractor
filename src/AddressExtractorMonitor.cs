@@ -3,10 +3,12 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading.Channels;
 
 using HaveIBeenPwned.AddressExtractor.Objects;
 using HaveIBeenPwned.AddressExtractor.Objects.Performance;
+using HaveIBeenPwned.AddressExtractor.Objects.Readers;
 
 namespace HaveIBeenPwned.AddressExtractor;
 
@@ -18,7 +20,7 @@ public class AddressExtractorMonitor : IAsyncDisposable
     private ChannelReader<LineBatch> Reader => _channel.Reader;
     private ChannelWriter<LineBatch> Writer => _channel.Writer;
     private readonly List<Task> _tasks = [];
-    private readonly bool _singleInput;
+    private readonly SingleFileAddressSet? _singleFileAddresses;
 
     private readonly IPerformanceStack _stack;
 
@@ -54,7 +56,7 @@ public class AddressExtractorMonitor : IAsyncDisposable
 
     private AddressExtractorMonitor(Runtime runtime, IPerformanceStack stack, TimeSpan iterate, bool singleInput)
     {
-        _singleInput = singleInput;
+        _singleFileAddresses = singleInput ? new SingleFileAddressSet() : null;
         _runtime = runtime;
         _channel = Config.CreateChannel();
         _stack = stack;
@@ -70,57 +72,64 @@ public class AddressExtractorMonitor : IAsyncDisposable
     private async Task ReadAsync(CancellationToken cancellation)
     {
         // Owned by this task rather than shared with every other one
-        var matcher = AddressExtractor.CreateMatcher();
+        Regex? matcher = null;
         var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var additions = new List<string>();
         ReadOnlyMemory<char> lastDomain = default;
 
         while (!cancellation.IsCancellationRequested)
         {
             LineBatch batch = default;
             var index = 0;
+            var inserted = 0L;
 
             try
             {
-                // Tasks run forever
-                while (!cancellation.IsCancellationRequested)
+                // Get a batch of lines from the Channel
+                batch = await Reader.ReadAsync(cancellation).ConfigureAwait(false);
+
+                // Check for pauses. Once per batch rather than once per line
+                await _runtime.AwaitContinuationAsync(cancellation).ConfigureAwait(false);
+
+                var lines = batch.Lines;
+                found.Clear();
+                for (index = 0; index < batch.Count; index++)
                 {
-                    // Get a batch of lines from the Channel
-                    batch = await Reader.ReadAsync(cancellation).ConfigureAwait(false);
-
-                    // Check for pauses. Once per batch rather than once per line
-                    await _runtime.AwaitContinuationAsync(cancellation).ConfigureAwait(false);
-
-                    var lines = batch.Lines;
-                    for (index = 0; index < batch.Count; index++)
+                    // Extract addresses from the line
+                    additions.Clear();
+                    AddressExtractor.ExtractInto(ref matcher, lines[index], found, ref lastDomain, additions: additions);
+                    foreach (var email in additions)
                     {
-                        // Extract addresses from the line
-                        found.Clear();
-                        AddressExtractor.ExtractInto(matcher, lines[index], found, ref lastDomain);
-                        foreach (var email in found)
+                        if (_singleFileAddresses is not null)
                         {
-                            if (_singleInput)
+                            // For one input the global union and the file's distinct set are identical.
+                            if (_singleFileAddresses.Add(email))
                             {
-                                // For one input the global union and the file's distinct set are identical.
-                                if (Addresses.TryAdd(email, 0))
-                                {
-                                    batch.Counter.Increment();
-                                }
-                            }
-                            else if (batch.Counter.TryAdd(email))
-                            {
-                                Addresses.TryAdd(email, 0);
+                                inserted++;
                             }
                         }
-                        // Do not retain a pathological line's bucket array for the rest of the run.
-                        if (found.Count > 1024)
+                        else if (batch.Counter.TryAdd(email))
                         {
-                            found = new(StringComparer.OrdinalIgnoreCase);
+                            Addresses.TryAdd(email, 0);
                         }
                     }
-
-                    // One contended write per batch rather than one per address
-                    Interlocked.Add(ref _lineCounter, batch.Count);
+                    // Do not retain a pathological line's bucket array for the rest of the run.
+                    if (found.Count > 1024)
+                    {
+                        if (additions.Count > 1024)
+                        {
+                            found = new(StringComparer.OrdinalIgnoreCase);
+                            additions = [];
+                        }
+                        else
+                        {
+                            found.Clear();
+                        }
+                    }
                 }
+
+                // One contended write per batch rather than one per address
+                Interlocked.Add(ref _lineCounter, batch.Count);
             }
             catch (ChannelClosedException)
             {
@@ -145,6 +154,13 @@ public class AddressExtractorMonitor : IAsyncDisposable
                 if (!await _runtime.WaitOnExceptionAsync(cancellation).ConfigureAwait(false))
                 {
                     break;
+                }
+            }
+            finally
+            {
+                if (inserted != 0)
+                {
+                    batch.Counter.Add(inserted);
                 }
             }
         }
@@ -200,6 +216,28 @@ public class AddressExtractorMonitor : IAsyncDisposable
         Output.FileResult(fileCount, file.FullName, file.Length);
 
         var batchSize = Config.BatchSize;
+        if (reader is PlainTextReader text)
+        {
+            await foreach (var batch in text.ReadExtractionBatchesAsync(batchSize, cancellation).ConfigureAwait(false))
+            {
+                stack.Step("Read text batch");
+                await Writer.WriteAsync(new LineBatch
+                {
+                    File = file.FullName,
+                    Lines = batch.Lines,
+                    Count = batch.Count,
+                    Counter = count,
+                    StartNumber = lines + 1
+                }, cancellation).ConfigureAwait(false);
+                var previous = lines;
+                lines += batch.Count;
+                if (!Config.Quiet && previous / 250000 != lines / 250000)
+                {
+                    Output.WriteTime($"Read {lines / 250000 * 250000:n0} lines from \"{file.Name}\"");
+                }
+            }
+            return;
+        }
         var buffer = new string[batchSize];
         var buffered = 0;
         var batchStart = 1L;
@@ -269,7 +307,7 @@ public class AddressExtractorMonitor : IAsyncDisposable
         Output.Write($"Quick '@' scan bytes read: {ByteExtensions.Format(bytesRead)} ({ByteExtensions.Format(scanRate)}/s)");
         Output.Write($"Quick '@' scan skips: {skippedFiles:n0} files, avoided parsing {ByteExtensions.Format(savedBytes)}");
 
-        Output.Write($"Addresses extracted: {Addresses.Count:n0}");
+        Output.Write($"Addresses extracted: {_singleFileAddresses?.Count ?? Addresses.Count:n0}");
         var rate = (long)(Lines / (Stopwatch.ElapsedMilliseconds / 1000.0));
         Output.Write($"Read lines total: {Lines:n0}");
         Output.Write($"Read lines rate: {rate:n0}/s\n");
@@ -290,7 +328,7 @@ public class AddressExtractorMonitor : IAsyncDisposable
         var report = Config.ReportFilePath;
         if (!string.IsNullOrWhiteSpace(output))
         {
-            var sorted = Addresses.Keys.ToArray();
+            var sorted = _singleFileAddresses?.ToArrayAfterCompletion() ?? Addresses.Keys.ToArray();
 
             if (sorted.Length >= ParallelSortThreshold)
             {

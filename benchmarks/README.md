@@ -66,3 +66,20 @@ It uses the production TLD fetch in each fresh process; network latency, disk ca
 Each row is a separate seven-pair experiment; compare within rows, not between them.
 In the offline per-line benchmark, 24 distinct addresses sharing one host fell from 5,450 to 3,097 ns/line and from 3,853 to 2,893 B/line.
 That workload benefits from domain reuse; unrelated domains do not get cache hits.
+
+## Third pass: plain-text reading and distinct-address insertion
+
+These are whole-process medians against `328ef4c`, including sorting and saving.
+The comparison used seven alternating pairs after warm-up with `-NoDebug`, so the results do not depend on debug instrumentation getting cheaper.
+Each pair produced byte-identical addresses and per-file reports.
+
+| Corpus | 4 workers, before → after | 64 workers, before → after |
+|---|---:|---:|
+| Sparse log: 131,072 lines of 2 KiB, one address every 1,024 lines | 808 → 555 ms | 719 → 498 ms |
+| Original 58 MB mixed corpus | 894 → 769 ms | 715 → 552 ms |
+| One million CSV records, 64 distinct addresses | 991 → 598 ms | 736 → 540 ms |
+| One million CSV records, all addresses distinct | 1,385 → 991 ms | 1,262 → 958 ms |
+
+Generate each input with `--write-corpus <new-file> sparse`, `mixed`, `repeated`, or `distinct`.
+Pass `-Threads 4` or `-Threads 64` and `-NoDebug` to `Compare-Pipeline.ps1`.
+Use paired runs on the target machine: fresh-process TLD lookup and host load still account for variation, and these numbers are for plain text, not compressed document readers.

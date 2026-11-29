@@ -25,21 +25,43 @@ var workloads = new (string Name, Func<int, (string Text, string[] Expected)> Ro
     ("unicode", i => ($"記録 {i}: \\nKate{i}@Mail.NET", [$"kate{i}@mail.net"]))
 };
 
-if (args is ["--write-corpus", var path])
+if (args is ["--write-corpus", var path, ..] && args.Length <= 3)
 {
-    using var writer = new StreamWriter(new FileStream(path, FileMode.CreateNew, FileAccess.Write));
-    for (var i = 0; i < 8192; i++)
+    var shape = args.Length == 3 ? args[2] : "mixed";
+    if (shape is not ("mixed" or "sparse" or "repeated" or "distinct"))
     {
-        foreach (var workload in workloads)
+        throw new ArgumentException("Expected mixed, sparse, repeated or distinct.");
+    }
+    using var writer = new StreamWriter(new FileStream(path, FileMode.CreateNew, FileAccess.Write));
+    if (shape == "mixed")
+    {
+        for (var i = 0; i < 8192; i++)
         {
-            writer.WriteLine(workload.Row(i).Text);
+            foreach (var workload in workloads)
+            {
+                writer.WriteLine(workload.Row(i).Text);
+            }
+        }
+    }
+    else if (shape == "sparse")
+    {
+        for (var i = 0; i < 131072; i++)
+        {
+            writer.WriteLine(i % 1024 == 0 ? $"{noise},user{i}@example.com" : noise);
+        }
+    }
+    else
+    {
+        for (var i = 0; i < 1000000; i++)
+        {
+            writer.WriteLine($"record-{i},User{(shape == "repeated" ? i % 64 : i)}@Example.COM,active");
         }
     }
     return;
 }
 if (args.Length != 0)
 {
-    throw new ArgumentException("Expected no arguments or --write-corpus <new file>.");
+    throw new ArgumentException("Expected no arguments or --write-corpus <new file> [mixed|sparse|repeated|distinct].");
 }
 
 Console.WriteLine($"{RuntimeInformation.FrameworkDescription}, {RuntimeInformation.OSDescription}, {RuntimeInformation.ProcessArchitecture}, server GC: {System.Runtime.GCSettings.IsServerGC}");

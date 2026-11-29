@@ -16,6 +16,9 @@ public sealed class Count
     public void Increment()
         => Interlocked.Increment(ref _value);
 
+    internal void Add(long count)
+        => Interlocked.Add(ref _value, count);
+
     public bool TryAdd(string address)
     {
         if (!_addresses.TryAdd(address, 0))

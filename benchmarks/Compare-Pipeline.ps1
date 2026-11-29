@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory)][string]$AfterDll,
     [Parameter(Mandatory)][string[]]$InputFiles,
     [ValidateRange(1, 1000)][int]$Threads = 4,
-    [ValidateRange(3, 99)][int]$Pairs = 7
+    [ValidateRange(3, 99)][int]$Pairs = 7,
+    [switch]$NoDebug
 )
 
 $ErrorActionPreference = 'Stop'
@@ -11,13 +12,14 @@ $directory = [IO.Directory]::CreateTempSubdirectory('extraction-compare-')
 $output = Join-Path $directory.FullName 'addresses.txt'
 $report = "$output.report.txt"
 $times = @{ before = @(); after = @() }
+$debugArgs = if (-not $NoDebug) { '--debug' }
 try {
     for ($i = 0; $i -le $Pairs; $i++) {
         $order = if ($i % 2 -eq 0) { 'before', 'after' } else { 'after', 'before' }
         foreach ($version in $order) {
             $dll = if ($version -eq 'before') { $BeforeDll } else { $AfterDll }
             $timer = [Diagnostics.Stopwatch]::StartNew()
-            $log = & dotnet $dll @InputFiles --yes --debug --threads $Threads -o $output 2>&1
+            $log = & dotnet $dll @InputFiles --yes @debugArgs --threads $Threads -o $output 2>&1
             $timer.Stop()
             if ($LASTEXITCODE -ne 0) { throw "$version exited with $LASTEXITCODE`: $log" }
             $digest = (Get-FileHash -LiteralPath $output, $report).Hash -join ':'
