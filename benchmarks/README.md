@@ -43,3 +43,26 @@ The CLI uses production TLD lookup and needs network access.
 On the 58,028,949-byte mixed corpus, five fresh CLI processes per revision reported median **extraction** times of 941 ms before and 753 ms after (1.25×).
 The ranges overlapped (714 ms–2 s and 572–909 ms); this is an indicative pipeline measurement, not a 25% guarantee.
 That timer excludes saving. Both sorted output and per-file report were byte-identical: 221,696 unique addresses from 57,344 lines.
+
+## Second pass: measure the time until the results are on disk
+
+These comparisons use the first optimized revision (`27c10ca`), **not** merged main, as the baseline.
+Publish each revision with `dotnet publish src\AddressExtractor.csproj -c Release -o <separate-directory>`.
+Generate the corpus as above and run the paired comparison in PowerShell 7.3 or later:
+
+```powershell
+.\benchmarks\Compare-Pipeline.ps1 -BeforeDll "$dir\before\AddressExtractor.dll" -AfterDll "$dir\after\AddressExtractor.dll" -InputFiles "$dir\input.txt"
+```
+
+The script discards a warm-up pair, alternates launch order, times each CLI invocation through exit, and compares SHA-256 hashes of both output files on every run.
+Use inputs with distinct per-file counts: the report does not promise a stable order for ties.
+It uses the production TLD fetch in each fresh process; network latency, disk caching and host load are part of the observed spread.
+
+| Input, four workers | Prior median | New median | Speedup including save |
+|---|---:|---:|---:|
+| 58 MB mixed corpus | 1,157 ms | 888 ms | 1.30× |
+| Same corpus plus its first 14,336 lines as a second file | 1,135 ms | 980 ms | 1.16× |
+
+Each row is a separate seven-pair experiment; compare within rows, not between them.
+In the offline per-line benchmark, 24 distinct addresses sharing one host fell from 5,450 to 3,097 ns/line and from 3,853 to 2,893 B/line.
+That workload benefits from domain reuse; unrelated domains do not get cache hits.

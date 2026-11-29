@@ -61,10 +61,20 @@ public partial class AddressExtractor
     internal static HashSet<string> ExtractAddresses(Regex matcher, ReadOnlySpan<char> content, FrozenSet<string>? tlds = null)
     {
         var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        ReadOnlyMemory<char> lastDomain = default;
+        ExtractInto(matcher, content, set, ref lastDomain, tlds);
+        return set;
+    }
+
+    // The set belongs to this line. The one-domain cache may outlive it, but only
+    // within a worker using the same immutable TLD policy.
+    internal static void ExtractInto(Regex matcher, ReadOnlySpan<char> content, HashSet<string> set,
+        ref ReadOnlyMemory<char> lastDomain, FrozenSet<string>? tlds = null)
+    {
         var at = content.IndexOf('@');
         if (at < 0)
         {
-            return set;
+            return;
         }
 
         if (Ascii.IsValid(content))
@@ -88,7 +98,7 @@ public partial class AddressExtractor
                         {
                             start++;
                         }
-                        AddCandidate(content[start..(at + 1 + length)], at - start, set, tlds);
+                        AddCandidate(content[start..(at + 1 + length)], at - start, set, ref lastDomain, tlds);
                         // Even a rejected candidate consumes its entire greedy domain.
                         rest = rest[length..];
                     }
@@ -96,7 +106,7 @@ public partial class AddressExtractor
                 content = rest;
                 at = content.IndexOf('@');
             } while (at >= 0);
-            return set;
+            return;
         }
 
         var enumerator = matcher.EnumerateMatches(content);
@@ -107,13 +117,11 @@ public partial class AddressExtractor
             {
                 candidate = candidate[2..];
             }
-            AddCandidate(candidate, candidate.IndexOf('@'), set, tlds);
+            AddCandidate(candidate, candidate.IndexOf('@'), set, ref lastDomain, tlds);
         }
-
-        return set;
     }
 
-    private static void AddCandidate(ReadOnlySpan<char> match, int at, HashSet<string> set, FrozenSet<string>? tlds)
+    private static void AddCandidate(ReadOnlySpan<char> match, int at, HashSet<string> set, ref ReadOnlyMemory<char> lastDomain, FrozenSet<string>? tlds)
     {
         if (match.Length > 255 || at > 64)
         {
@@ -126,9 +134,12 @@ public partial class AddressExtractor
         {
             return;
         }
-        if (EmailValidation.IsAliasValid(lower[..at]) && EmailValidation.IsDomainValid(lower[(at + 1)..], tlds))
+        var domain = lower[(at + 1)..];
+        if (EmailValidation.IsAliasValid(lower[..at]) && (domain.SequenceEqual(lastDomain.Span) || EmailValidation.IsDomainValid(domain, tlds)))
         {
-            set.Add(new string(lower));
+            var address = new string(lower);
+            set.Add(address);
+            lastDomain = address.AsMemory(at + 1);
         }
     }
 

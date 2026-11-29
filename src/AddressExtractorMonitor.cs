@@ -18,6 +18,7 @@ public class AddressExtractorMonitor : IAsyncDisposable
     private ChannelReader<LineBatch> Reader => _channel.Reader;
     private ChannelWriter<LineBatch> Writer => _channel.Writer;
     private readonly List<Task> _tasks = [];
+    private readonly bool _singleInput;
 
     private readonly IPerformanceStack _stack;
 
@@ -40,14 +41,20 @@ public class AddressExtractorMonitor : IAsyncDisposable
     public AddressExtractorMonitor(
         Runtime runtime,
         IPerformanceStack stack
-    ) : this(runtime, stack, TimeSpan.FromMinutes(1)) { }
+    ) : this(runtime, stack, false) { }
+
+    internal AddressExtractorMonitor(Runtime runtime, IPerformanceStack stack, bool singleInput)
+        : this(runtime, stack, TimeSpan.FromMinutes(1), singleInput) { }
 
     public AddressExtractorMonitor(
         Runtime runtime,
         IPerformanceStack stack,
         TimeSpan iterate
-    )
+    ) : this(runtime, stack, iterate, false) { }
+
+    private AddressExtractorMonitor(Runtime runtime, IPerformanceStack stack, TimeSpan iterate, bool singleInput)
     {
+        _singleInput = singleInput;
         _runtime = runtime;
         _channel = Config.CreateChannel();
         _stack = stack;
@@ -64,6 +71,8 @@ public class AddressExtractorMonitor : IAsyncDisposable
     {
         // Owned by this task rather than shared with every other one
         var matcher = AddressExtractor.CreateMatcher();
+        var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        ReadOnlyMemory<char> lastDomain = default;
 
         while (!cancellation.IsCancellationRequested)
         {
@@ -85,11 +94,27 @@ public class AddressExtractorMonitor : IAsyncDisposable
                     for (index = 0; index < batch.Count; index++)
                     {
                         // Extract addresses from the line
-                        foreach (var email in AddressExtractor.ExtractAddresses(matcher, lines[index]))
+                        found.Clear();
+                        AddressExtractor.ExtractInto(matcher, lines[index], found, ref lastDomain);
+                        foreach (var email in found)
                         {
-                            batch.Counter.TryAdd(email);
-
-                            Addresses.TryAdd(email, 0);
+                            if (_singleInput)
+                            {
+                                // For one input the global union and the file's distinct set are identical.
+                                if (Addresses.TryAdd(email, 0))
+                                {
+                                    batch.Counter.Increment();
+                                }
+                            }
+                            else if (batch.Counter.TryAdd(email))
+                            {
+                                Addresses.TryAdd(email, 0);
+                            }
+                        }
+                        // Do not retain a pathological line's bucket array for the rest of the run.
+                        if (found.Count > 1024)
+                        {
+                            found = new(StringComparer.OrdinalIgnoreCase);
                         }
                     }
 

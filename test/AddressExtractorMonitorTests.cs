@@ -38,7 +38,7 @@ public class AddressExtractorMonitorTests
 
         try
         {
-            await using (var monitor = new AddressExtractorMonitor(runtime, IPerformanceStack.DEFAULT))
+            await using (var monitor = new AddressExtractorMonitor(runtime, IPerformanceStack.DEFAULT, singleInput: files.Length == 1))
             {
                 var fileCount = 0L;
                 foreach (var file in files)
@@ -107,6 +107,22 @@ public class AddressExtractorMonitorTests
             {
                 File.Delete(file);
             }
+        }
+    }
+
+    [TestMethod]
+    public async Task SingleFileCountsDuplicatesOnceAcrossBatchesAsync()
+    {
+        var file = WriteTempFile("A@example.com,a@example.com\nb@example.com\nA@example.com"u8.ToArray());
+        try
+        {
+            var result = await RunMonitorAsync([file], batchSize: 1).ConfigureAwait(false);
+            CollectionAssert.AreEqual(new[] { "a@example.com", "b@example.com" }, result.Addresses.ToArray());
+            StringAssert.Contains(result.Report, $"{file}: 2");
+        }
+        finally
+        {
+            File.Delete(file);
         }
     }
 

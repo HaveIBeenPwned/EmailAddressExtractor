@@ -58,12 +58,6 @@ public static class EmailValidation
             return false;
         }
 
-        // Disallow ip address as domain
-        if (IPAddress.TryParse(domain, out _))
-        {
-            return false;
-        }
-
         // Domain must contain at least one dot
         if (domain.IndexOf('.') == -1)
         {
@@ -86,8 +80,11 @@ public static class EmailValidation
             }
         }
 
-        // Let's make sure we have a valid hostname
-        if (Uri.CheckHostName(domain.ToString()) != UriHostNameType.Dns)
+        // A dotted ASCII LDH name of at most 64 chars cannot have a label longer
+        // than 63. A leading letter excludes IPv4 (and the alphabet excludes IPv6).
+        // Keep the framework checks for numeric forms and longer label boundaries.
+        if ((domain.Length > 64 || !char.IsAsciiLetter(domain[0]))
+            && (IPAddress.TryParse(domain, out _) || Uri.CheckHostName(domain.ToString()) != UriHostNameType.Dns))
         {
             return false;
         }

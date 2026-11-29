@@ -55,7 +55,7 @@ public class Program
             var saveOutput = !string.IsNullOrWhiteSpace(config.OutputFilePath);
             var saveReport = !string.IsNullOrWhiteSpace(config.ReportFilePath);
 
-            await using (var monitor = new AddressExtractorMonitor(runtime, perf))
+            await using (var monitor = new AddressExtractorMonitor(runtime, perf, singleInput: files.Count == 1))
             {
                 var fileCount = 0L;
                 foreach (var file in files.OrderBy(GetFileLengthOrMax))
