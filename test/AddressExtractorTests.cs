@@ -11,7 +11,13 @@ namespace HaveIBeenPwned.AddressExtractor.Tests;
 public class AddressExtractorTests
 {
     [TestMethod]
-    public async Task CorrectNumberOfAddressesAreExtractedFromFileAsync()
+    public void NullTextProducesNoAddresses()
+    {
+        Assert.AreEqual(0, AddressExtractor.ExtractAddresses(null).Count);
+    }
+
+    [TestMethod]
+    public async Task ExpectedAddressesAreExtractedFromFileAsync()
     {
         var expected = new List<string> {
               "test1@example.com",
@@ -21,15 +27,15 @@ public class AddressExtractorTests
               "test+6@example.com",
               "test_8@example.com",
               "test.9@example.com",
-              "test&12@example.com",
+              "12@example.com",
               "13@exmple.com",
-              "!test14@example.com",
+              "test14@example.com",
               "15@example.com" };
 
         var result = await ExtractAddressesFromFileAsync(@"../../../../TestData/SingleFile/SingleSmallFile.txt").ConfigureAwait(false);
 
         // Assert
-        Assert.AreEqual(11, result.Count, $"11 email addresses should be found, result was missing:\n{string.Join("\n", expected.Except(result))}");
+        CollectionAssert.AreEquivalent(expected, result.ToArray());
     }
 
     [TestMethod]

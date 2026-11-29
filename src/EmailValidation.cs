@@ -8,13 +8,6 @@ public static class EmailValidation
     private static readonly Lazy<FrozenSet<string>> _validTlds = new(FetchTlds, true);
     private static readonly char[] _separators = ['\r', '\n'];
 
-    /// <summary>
-    /// Case-insensitive set lookup keyed directly off a <see cref="ReadOnlySpan{T}"/>,
-    /// so validating a TLD costs neither an allocation nor a linear scan.
-    /// </summary>
-    private static FrozenSet<string>.AlternateLookup<ReadOnlySpan<char>> TldLookup
-        => _validTlds.Value.GetAlternateLookup<ReadOnlySpan<char>>();
-
     private static FrozenSet<string> FetchTlds()
     {
         var content = new HttpClient().GetStringAsync("http://data.iana.org/TLD/tlds-alpha-by-domain.txt").GetAwaiter().GetResult();
@@ -25,6 +18,9 @@ public static class EmailValidation
     public static bool IsValidEmail(string email) => IsValidEmail(email.AsSpan());
 
     public static bool IsValidEmail(ReadOnlySpan<char> email)
+        => IsValidEmail(email, null);
+
+    internal static bool IsValidEmail(ReadOnlySpan<char> email, FrozenSet<string>? tlds)
     {
         if (email.Count('@') != 1 || email.Length < 3 || email.Length > 255)
         {
@@ -37,7 +33,7 @@ public static class EmailValidation
         Span<Range> ranges = stackalloc Range[2];
         readOnlyLower.Split(ranges, '@');
 
-        if (!IsAliasValid(readOnlyLower[ranges[0]]) || !IsDomainValid(readOnlyLower[ranges[1]]))
+        if (!IsAliasValid(readOnlyLower[ranges[0]]) || !IsDomainValid(readOnlyLower[ranges[1]], tlds))
         {
             return false;
         }
@@ -46,6 +42,9 @@ public static class EmailValidation
     }
 
     public static bool IsDomainValid(ReadOnlySpan<char> domain)
+        => IsDomainValid(domain, null);
+
+    private static bool IsDomainValid(ReadOnlySpan<char> domain, FrozenSet<string>? tlds)
     {
         // Domain must have at least three characters
         if (domain.Length < 3)
@@ -95,7 +94,7 @@ public static class EmailValidation
 
         // Let's make sure the TLD is valid
         var tld = domain[(domain.LastIndexOf('.') + 1)..];
-        if (!TldLookup.Contains(tld))
+        if (!(tlds ?? _validTlds.Value).GetAlternateLookup<ReadOnlySpan<char>>().Contains(tld))
         {
             return false;
         }
@@ -111,8 +110,8 @@ public static class EmailValidation
             return false;
         }
 
-        // First and last characters must be alphanumeric
-        if (!IsCharAlphanumeric(alias[0]) || !IsCharAlphanumeric(alias[^1]))
+        if (!IsCharAlphanumeric(alias[0]) ||
+            (!IsCharAlphanumeric(alias[^1]) && alias[^1] is not ('_' or '-')))
         {
             return false;
         }

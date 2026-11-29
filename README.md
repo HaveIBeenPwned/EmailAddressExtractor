@@ -22,31 +22,8 @@ Anecdotally, point 1 is rarely ever true in comparison to point 2. The impact of
 
 # Email Address Rules
 
-After almost two years of iterations on this project, the following rules have been defined. I'll break them into alias and domain as the latter's logic also applies to various locations in the project that only do domain validation (i.e. the domain search feature):
-
-   ## Alias Rules
-    1. Must be between 1 and 64 characters in length
-    2. The only allowable characters are:
-       - Numbers
-       - Letters (case insensitive)
-       - 4 special characters: _-+.
-    3. Cannot start or end with a period
-    4. Cannot have consecutive periods
-
-    ## Domain Rules
-    1. Must be between 4 and 255 characters in length (the shortest possible TLD is 2 characters)
-    2. The only allowable characters are:
-       - Numbers
-       - Letters (case insensitive)
-       - 2 special characters: -.
-    3. Cannot start or end with a period
-    4. Cannot start or end with a hyphen
-    5. Must have at least 1 period
-    6. Cannot have consecutive periods
-    7. Cannot consecutively have a hyphen then a period
-    8, Must have a TLD from the following IANA list: https://data.iana.org/TLD/tlds-alpha-by-domain.txt
-
-This is an easily defineable set of rules that are implemented across the codebase. They are not perfect - they can *never* be perfect - but they strike the best balance between spec-compliant utopia and weeding out the junk.
+The [portable email rules package](spec/README.md) defines whole-address validation and extraction from text.
+Copy the entire `spec` directory to give another project or agent the rules, exact JSON test cases, offline test TLD list, and license.
 
 # Contributions
 
