@@ -9,8 +9,7 @@ per-file counts.
 
 Validation deliberately favors practical addresses over full RFC compliance.
 Preserve existing extraction and validation behavior unless a change explicitly
-calls for different rules. Read `README.md` for intent, but check the current
-implementation and tests before relying on documented details.
+calls for different rules. See `spec\README.md` and the executable JSON cases for the contract.
 
 ## Repository map
 
@@ -28,12 +27,10 @@ implementation and tests before relying on documented details.
   construction, cancellation, and interactive prompts.
 - `src\Objects\Readers\`: format-specific readers implementing `ILineReader`.
 - `test\`: MSTest tests for extraction, the monitor, CLI parsing, quick scans,
-  and legacy behavior.
-- `TestData\`, `valid.txt`, and `invalid.txt`: checked-in test fixtures.
+  and conformance.
+- `TestData\`: file-reader fixtures. `spec\`: redistributable rules and conformance cases.
 
-`CONTRIBUTING.md` explains reader extension points, but its filter guidance is
-outdated: the current extractor validates through `EmailValidation`, not a
-filter pipeline.
+`CONTRIBUTING.md` explains reader extension points and how to change the rules.
 
 ## Build and run
 
@@ -51,7 +48,7 @@ interactive confirmation and `--debug` when investigating performance.
 Use explicit output/report paths outside fixture directories for smoke runs.
 
 Email validation lazily fetches the IANA TLD list over HTTP on first use.
-Tests exercising valid domains therefore require network access; report
+The portable conformance tests use a fixed TLD list offline. Tests exercising the production lookup require network access; report
 network-related failures rather than weakening validation to make tests pass.
 
 ## Change conventions

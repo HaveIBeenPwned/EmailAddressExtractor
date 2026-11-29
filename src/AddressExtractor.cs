@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
@@ -52,13 +53,13 @@ public partial class AddressExtractor
     public static HashSet<string> ExtractAddresses(ReadOnlySpan<char> content)
         => ExtractAddresses(LooseMatch(), content);
 
-    internal static HashSet<string> ExtractAddresses(Regex matcher, ReadOnlySpan<char> content)
+    internal static HashSet<string> ExtractAddresses(Regex matcher, ReadOnlySpan<char> content, FrozenSet<string>? tlds = null)
     {
         var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var enumerator = matcher.EnumerateMatches(content);
         while (enumerator.MoveNext())
         {
-            if (TryValidateEmail(content.Slice(enumerator.Current.Index, enumerator.Current.Length), out var result) && !set.Contains(result))
+            if (TryValidateEmail(content.Slice(enumerator.Current.Index, enumerator.Current.Length), tlds, out var result) && !set.Contains(result))
             {
                 set.Add(result);
             }
@@ -67,7 +68,7 @@ public partial class AddressExtractor
         return set;
     }
 
-    private static bool TryValidateEmail(ReadOnlySpan<char> match, [NotNullWhen(true)] out string? result)
+    private static bool TryValidateEmail(ReadOnlySpan<char> match, FrozenSet<string>? tlds, [NotNullWhen(true)] out string? result)
     {
         if (match[0] == '\\')
         {
@@ -75,7 +76,7 @@ public partial class AddressExtractor
             match = match[2..];
         }
 
-        if (EmailValidation.IsValidEmail(match))
+        if (EmailValidation.IsValidEmail(match, tlds))
         {
             Span<char> lower = stackalloc char[match.Length];
             match.ToLowerInvariant(lower);

@@ -10,9 +10,14 @@ EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "AddressExtractorTest", "test\AddressExtractorTest.csproj", "{45FD58BE-D8C9-4F76-9FF5-CA627FE618C3}"
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "TestData", "TestData", "{CD880CF9-1A69-40CF-B0BB-DBC4239B833C}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "spec", "spec", "{67B1E565-153F-41DE-84F0-8672626F3338}"
 	ProjectSection(SolutionItems) = preProject
-		invalid.txt = invalid.txt
-		valid.txt = valid.txt
+		spec\README.md = spec\README.md
+		spec\validation.json = spec\validation.json
+		spec\extraction.json = spec\extraction.json
+		spec\tlds.json = spec\tlds.json
+		spec\LICENSE = spec\LICENSE
 	EndProjectSection
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "SingleFile", "SingleFile", "{0C5E97E8-41CC-4F48-A8EC-F80C94F30D9F}"
