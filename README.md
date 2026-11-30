@@ -22,7 +22,8 @@ Anecdotally, point 1 is rarely ever true in comparison to point 2. The impact of
 
 # Email Address Rules
 
-The [portable email rules package](spec/README.md) defines whole-address validation and extraction from text.
+The [portable email rules package](spec/README.md) defines which candidates the extractor accepts and how it finds them in breach data and pastes.
+Its fixtures are not a signup or search policy: never scan a customer-entered address to look up a different mailbox.
 Copy the entire `spec` directory to give another project or agent the rules, exact JSON test cases, offline test TLD list, and license.
 
 # Contributions
