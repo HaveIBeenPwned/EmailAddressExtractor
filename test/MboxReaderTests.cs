@@ -140,7 +140,7 @@ public class MboxReaderTests
             """).ConfigureAwait(false);
         try
         {
-            await using var reader = new MboxReader(path);
+            await using var reader = new MimeMailReader(path);
             var lines = new List<string?>();
             await foreach (var line in reader.ReadLineAsync().ConfigureAwait(false))
             {
@@ -168,7 +168,7 @@ public class MboxReaderTests
                 new[] { "before@example.com", "inside@example.com", "last@example.com" },
                 await ExtractAsync(path).ConfigureAwait(false));
 
-            await using var reader = new MboxReader(path);
+            await using var reader = new MimeMailReader(path);
             var lines = new List<string?>();
             await foreach (var line in reader.ReadLineAsync().ConfigureAwait(false))
             {
@@ -190,7 +190,7 @@ public class MboxReaderTests
         var path = await WriteMailboxAsync(string.Empty).ConfigureAwait(false);
         try
         {
-            await using var reader = new MboxReader(path);
+            await using var reader = new MimeMailReader(path);
             await foreach (var line in reader.ReadLineAsync().ConfigureAwait(false))
             {
                 Assert.Fail("An empty mailbox must not produce any lines.");
@@ -212,7 +212,7 @@ public class MboxReaderTests
         try
         {
             using var cancellation = new CancellationTokenSource();
-            await using var reader = new MboxReader(path);
+            await using var reader = new MimeMailReader(path);
             await using (var enumerator = reader.ReadLineAsync(cancellation.Token).GetAsyncEnumerator())
             {
                 if (!cancelBeforeReading)
@@ -245,7 +245,7 @@ public class MboxReaderTests
             "From local Sat Oct 24 12:00:00 2026\nSubject: contacts\n\none@example.com\ntwo@example.com").ConfigureAwait(false);
         try
         {
-            await using var reader = new MboxReader(path);
+            await using var reader = new MimeMailReader(path);
             await foreach (var line in reader.ReadLineAsync().ConfigureAwait(false))
             {
                 if (line == "one@example.com")
@@ -366,7 +366,7 @@ public class MboxReaderTests
         try
         {
             using var cancellation = new CancellationTokenSource();
-            await using var reader = new MboxReader(path);
+            await using var reader = new MimeMailReader(path);
             await using (var enumerator = reader.ReadLineAsync(cancellation.Token).GetAsyncEnumerator())
             {
                 Assert.IsTrue(await enumerator.MoveNextAsync().ConfigureAwait(false));
@@ -425,7 +425,7 @@ public class MboxReaderTests
         try
         {
             using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            await using var reader = new MboxReader(path);
+            await using var reader = new MimeMailReader(path);
             var lines = new List<string?>();
             await foreach (var line in reader.ReadLineAsync(cancellation.Token).ConfigureAwait(false))
             {
@@ -467,10 +467,12 @@ public class MboxReaderTests
     [DataTestMethod]
     [DataRow(".mbox", "base64", "ZW5jb2RlZEBleGFtcGxlLmNvbQ==")]
     [DataRow(".MBOX", "quoted-printable", "encoded=40example.com")]
-    public async Task LargeEncodedMailboxIsNotSkippedByRawAtSymbolScanAsync(string extension, string transferEncoding, string body)
+    [DataRow(".EML", "base64", "ZW5jb2RlZEBleGFtcGxlLmNvbQ==")]
+    public async Task LargeEncodedMailIsNotSkippedByRawAtSymbolScanAsync(string extension, string transferEncoding, string body)
     {
+        var standalone = extension.Equals(".eml", StringComparison.OrdinalIgnoreCase);
         var path = await WriteMailboxAsync(
-            "From local Sat Oct 24 12:00:00 2026\nSubject: padding\n\n", extension).ConfigureAwait(false);
+            standalone ? "Content-Type: multipart/mixed; boundary=part\n\n" : "From local Sat Oct 24 12:00:00 2026\nSubject: padding\n\n", extension).ConfigureAwait(false);
         var output = $"{path}.txt";
         try
         {
@@ -482,8 +484,12 @@ public class MboxReaderTests
                     await writer.WriteAsync(padding).ConfigureAwait(false);
                 }
 
-                await writer.WriteAsync(
-                    $"\nFrom local Sat Oct 24 12:01:00 2026\nContent-Transfer-Encoding: {transferEncoding}\n\n{body}\n").ConfigureAwait(false);
+                var separator = standalone ? "--part" : "From local Sat Oct 24 12:01:00 2026";
+                await writer.WriteAsync($"\n{separator}\nContent-Transfer-Encoding: {transferEncoding}\n\n{body}\n").ConfigureAwait(false);
+                if (standalone)
+                {
+                    await writer.WriteAsync("--part--\n").ConfigureAwait(false);
+                }
             }
 
             Assert.IsTrue(new FileInfo(path).Length >= Config.Defaults.MINIMUM_FILE_SIZE_FOR_AT_SYMBOL_QUICK_SCAN);
