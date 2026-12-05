@@ -13,9 +13,113 @@ namespace HaveIBeenPwned.AddressExtractor.Tests;
 /// boundaries, the per-file counters and the written output all need guarding.
 /// </summary>
 [TestClass]
+[DoNotParallelize]
 public class AddressExtractorMonitorTests
 {
     private sealed record MonitorResult(IList<string> Addresses, string Report, byte[] RawOutput);
+
+    private sealed class ProgressMonitor(Config config)
+        : AddressExtractorMonitor(new Runtime(config), IPerformanceStack.DEFAULT, Timeout.InfiniteTimeSpan)
+    {
+        public bool ExtractionTimerIsRunning => Stopwatch.IsRunning;
+
+        public void AddAddresses(int count)
+        {
+            for (var index = count - 1; index >= 0; index--)
+            {
+                Addresses.TryAdd($"user{index}@example.com", 0);
+            }
+        }
+
+        public override void Log()
+        {
+            base.Log();
+            // Exercise subsequent timer updates in every phase without timing-dependent waits.
+            base.Log();
+        }
+    }
+
+    [TestMethod]
+    [DataRow(0)]
+    [DataRow(3)]
+    [DataRow(250_000)]
+    public async Task ProgressTracksSortingAndWritingInsteadOfReadRateAsync(int addressCount)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"{Path.GetRandomFileName()}.out.txt");
+        var config = CommandLineProcessor.Parse(["-y", "-q", "--threads", "1", "-o", path, "unused.txt"], out _);
+        var originalOutput = Console.Out;
+        using var output = new StringWriter();
+
+        try
+        {
+            Console.SetOut(output);
+            await using var monitor = new ProgressMonitor(config);
+            monitor.AddAddresses(addressCount);
+            await monitor.AwaitCompletionAsync().ConfigureAwait(false);
+
+            var extraction = output.ToString();
+            StringAssert.Contains(extraction, "Finished reading files. Processing remaining batches...");
+            StringAssert.Contains(extraction, "Extraction complete.");
+            Assert.IsFalse(monitor.ExtractionTimerIsRunning, "Saving must not increase the extraction duration");
+
+            output.GetStringBuilder().Clear();
+            monitor.Log();
+            Assert.AreEqual(string.Empty, output.ToString(), "Completed extraction should not keep reporting read rates");
+
+            await monitor.SaveAsync().ConfigureAwait(false);
+
+            var saving = output.ToString();
+            var preparing = saving.IndexOf("Preparing addresses for sorting...", StringComparison.Ordinal);
+            var sorting = saving.IndexOf($"Sorting {addressCount:n0} addresses...", StringComparison.Ordinal);
+            var writing = saving.IndexOf("Writing addresses:", StringComparison.Ordinal);
+            var report = saving.IndexOf("Writing per-file report...", StringComparison.Ordinal);
+            Assert.IsTrue(preparing >= 0 && sorting > preparing && writing > sorting && report > writing, saving);
+            Assert.IsFalse(saving.Contains("Read lines rate:", StringComparison.Ordinal), saving);
+            Assert.IsFalse(saving.Contains("Extraction time:", StringComparison.Ordinal), saving);
+            StringAssert.Contains(saving, $"Writing addresses: {addressCount:n0} of {addressCount:n0} ({100.0:n1}%)");
+            Assert.AreEqual(2, saving.Split($"Sorting {addressCount:n0} addresses...", StringSplitOptions.None).Length - 1,
+                "Both the initial sorting notice and subsequent progress updates should identify sorting");
+
+            output.GetStringBuilder().Clear();
+            monitor.Log();
+            Assert.AreEqual(string.Empty, output.ToString(), "Completed saves should not keep reporting progress");
+
+            var addresses = await File.ReadAllLinesAsync(path).ConfigureAwait(false);
+            Assert.AreEqual(addressCount, addresses.Length);
+            CollectionAssert.AreEqual(addresses.OrderBy(address => address, StringComparer.OrdinalIgnoreCase).ToArray(), addresses);
+        }
+        finally
+        {
+            Console.SetOut(originalOutput);
+            File.Delete(path);
+            File.Delete(config.ReportFilePath);
+        }
+    }
+
+    [TestMethod]
+    public async Task NoOutputDoesNotAnnounceSortingOrWritingAsync()
+    {
+        var config = CommandLineProcessor.Parse(["-y", "--threads", "1", "-o", "", "unused.txt"], out _);
+        var originalOutput = Console.Out;
+        using var output = new StringWriter();
+
+        try
+        {
+            Console.SetOut(output);
+            await using var monitor = new ProgressMonitor(config);
+            await monitor.AwaitCompletionAsync().ConfigureAwait(false);
+            output.GetStringBuilder().Clear();
+
+            await monitor.SaveAsync().ConfigureAwait(false);
+            monitor.Log();
+
+            Assert.AreEqual(string.Empty, output.ToString());
+        }
+        finally
+        {
+            Console.SetOut(originalOutput);
+        }
+    }
 
     /// <summary>
     /// Runs the monitor over <paramref name="files"/> exactly as the program does and
