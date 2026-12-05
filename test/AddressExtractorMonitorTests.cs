@@ -18,6 +18,27 @@ public class AddressExtractorMonitorTests
 {
     private sealed record MonitorResult(IList<string> Addresses, string Report, byte[] RawOutput);
 
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void LargeAddressSortMatchesOrdinalIgnoreCaseAcrossChunks(bool unicodePrefix)
+    {
+        // Include hot prefixes, prefix-of-another strings, punctuation, and non-ASCII tails.
+        string[] prefixes = ["aB", "A_", "a0", "a+", "a.", "z9", "9", "common-prefix", "ab\u00e9"];
+        var addresses = Enumerable.Range(0, 300_003)
+            .Select(i => $"{prefixes[i % prefixes.Length]}{i:x}@example.com")
+            .Reverse().ToArray();
+        addresses[0] = "ab@example.com";
+        addresses[1] = "ab@example.com.au";
+        if (unicodePrefix)
+        {
+            addresses[^1] = "\u212a@example.com";
+        }
+        var expected = addresses.ToArray();
+        Array.Sort(expected, StringComparer.OrdinalIgnoreCase);
+        CollectionAssert.AreEqual(expected, AddressSort.Sort(addresses));
+    }
+
     private sealed class ProgressMonitor(Config config)
         : AddressExtractorMonitor(new Runtime(config), IPerformanceStack.DEFAULT, Timeout.InfiniteTimeSpan)
     {

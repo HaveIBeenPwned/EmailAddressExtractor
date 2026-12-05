@@ -34,12 +34,22 @@ internal sealed class SingleFileAddressSet
 
     internal string[] ToArrayAfterCompletion()
     {
-        var addresses = new string[checked((int)Count)];
-        var offset = 0;
-        foreach (var set in _partitions)
+        var offsets = new int[_partitions.Length + 1];
+        for (var i = 0; i < _partitions.Length; i++)
         {
-            set.CopyTo(addresses, offset);
-            offset += set.Count;
+            offsets[i + 1] = checked(offsets[i] + _partitions[i].Count);
+        }
+        var addresses = new string[offsets[^1]];
+        if (addresses.Length >= AddressSort.ParallelThreshold)
+        {
+            Parallel.For(0, _partitions.Length, i => _partitions[i].CopyTo(addresses, offsets[i]));
+        }
+        else
+        {
+            for (var i = 0; i < _partitions.Length; i++)
+            {
+                _partitions[i].CopyTo(addresses, offsets[i]);
+            }
         }
         return addresses;
     }

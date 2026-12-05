@@ -401,33 +401,30 @@ public class AddressExtractorMonitor : IAsyncDisposable
             Volatile.Write(ref _addressesWritten, 0);
             SetPhase(ProgressPhase.Sorting);
 
-            if (sorted.Length >= ParallelSortThreshold)
-            {
-                sorted = sorted.AsParallel()
-                    .OrderBy(address => address, StringComparer.OrdinalIgnoreCase)
-                    .ToArray();
-            }
-            else
-            {
-                Array.Sort(sorted, StringComparer.OrdinalIgnoreCase);
-            }
+            sorted = AddressSort.Sort(sorted);
 
             SetPhase(ProgressPhase.Writing);
 
             // File.WriteAllLinesAsync buffers 4 KB at a time, which is a lot of flushes across a result set this size.
-            var stream = new FileStream(output, FileMode.Create, FileAccess.Write, FileShare.None, WriteBufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan);
-            await using (var writer = new StreamWriter(stream, OutputEncoding, WriteBufferSize))
+            await using (var stream = new FileStream(output, FileMode.Create, FileAccess.Write, FileShare.None, WriteBufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan))
             {
-                for (var index = 0; index < sorted.Length; index++)
+                if (sorted.Length >= AddressSort.ParallelThreshold)
                 {
-                    cancellation.ThrowIfCancellationRequested();
-                    await writer.WriteLineAsync(sorted[index]).ConfigureAwait(false);
-                    if ((index + 1) % 4096 == 0)
+                    await WriteBatchesAsync(stream, sorted, cancellation).ConfigureAwait(false);
+                }
+                else
+                {
+                    await using var writer = new StreamWriter(stream, OutputEncoding, WriteBufferSize, leaveOpen: true);
+                    for (var index = 0; index < sorted.Length; index++)
                     {
-                        Volatile.Write(ref _addressesWritten, index + 1);
+                        cancellation.ThrowIfCancellationRequested();
+                        await writer.WriteLineAsync(sorted[index]).ConfigureAwait(false);
+                        if ((index + 1) % 4096 == 0)
+                        {
+                            Volatile.Write(ref _addressesWritten, index + 1);
+                        }
                     }
                 }
-
                 Volatile.Write(ref _addressesWritten, sorted.Length);
             }
 
@@ -450,6 +447,40 @@ public class AddressExtractorMonitor : IAsyncDisposable
         SetPhase(ProgressPhase.Complete);
     }
 
+    private async Task WriteBatchesAsync(Stream stream, string[] addresses, CancellationToken cancellation)
+    {
+        const int batchSize = 8192;
+        var buffers = Enumerable.Range(0, Math.Clamp(Environment.ProcessorCount, 1, 16))
+            .Select(_ => new ArrayBufferWriter<byte>(WriteBufferSize)).ToArray();
+        var newline = OutputEncoding.GetBytes(Environment.NewLine);
+        var options = new ParallelOptions { CancellationToken = cancellation };
+        for (var start = 0; start < addresses.Length;)
+        {
+            var count = Math.Min(addresses.Length - start, buffers.Length * batchSize);
+            var batches = (count + batchSize - 1) / batchSize;
+            Parallel.For(0, batches, options, batch =>
+            {
+                var buffer = buffers[batch];
+                buffer.ResetWrittenCount();
+                var end = start + Math.Min(count, (batch + 1) * batchSize);
+                for (var i = start + batch * batchSize; i < end; i++)
+                {
+                    var address = addresses[i];
+                    var dest = buffer.GetSpan(OutputEncoding.GetMaxByteCount(address.Length) + newline.Length);
+                    var bytes = OutputEncoding.GetBytes(address, dest);
+                    newline.CopyTo(dest[bytes..]);
+                    buffer.Advance(bytes + newline.Length);
+                }
+            });
+            for (var batch = 0; batch < batches; batch++)
+            {
+                await stream.WriteAsync(buffers[batch].WrittenMemory, cancellation).ConfigureAwait(false);
+            }
+            start += count;
+            Volatile.Write(ref _addressesWritten, start);
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         GC.SuppressFinalize(this);
@@ -457,9 +488,6 @@ public class AddressExtractorMonitor : IAsyncDisposable
         await _timer.DisposeAsync().ConfigureAwait(false);
         Stopwatch.Stop();
     }
-
-    /// <summary>Result-set size past which ordering is worth parallelising</summary>
-    private const int ParallelSortThreshold = 250_000;
 
     /// <summary>Buffer used when writing the collected addresses back out</summary>
     private const int WriteBufferSize = 256 * 1024;
