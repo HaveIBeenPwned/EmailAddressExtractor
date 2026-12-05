@@ -39,6 +39,23 @@ public class AddressExtractorMonitor : IAsyncDisposable
 
     protected readonly Stopwatch Stopwatch = Stopwatch.StartNew();
     private readonly Timer _timer;
+    private readonly Lock _progressLock = new();
+    private readonly Stopwatch _phaseStopwatch = Stopwatch.StartNew();
+    private ProgressPhase _phase;
+    private int _addressesToWrite;
+    private int _addressesWritten;
+
+    private enum ProgressPhase
+    {
+        Reading,
+        Processing,
+        ExtractionComplete,
+        Preparing,
+        Sorting,
+        Writing,
+        WritingReport,
+        Complete
+    }
 
     public AddressExtractorMonitor(
         Runtime runtime,
@@ -179,6 +196,7 @@ public class AddressExtractorMonitor : IAsyncDisposable
             && !file.Extension.Equals(".pptx", StringComparison.OrdinalIgnoreCase)
             && !file.Extension.Equals(".potx", StringComparison.OrdinalIgnoreCase)
             && !file.Extension.Equals(".msg", StringComparison.OrdinalIgnoreCase)
+            && !file.Extension.Equals(".eml", StringComparison.OrdinalIgnoreCase)
             && !file.Extension.Equals(".ppt", StringComparison.OrdinalIgnoreCase)
             && !file.Extension.Equals(".mbox", StringComparison.OrdinalIgnoreCase))
         {
@@ -290,6 +308,46 @@ public class AddressExtractorMonitor : IAsyncDisposable
 
     public virtual void Log()
     {
+        lock (_progressLock)
+        {
+            switch (_phase)
+            {
+                case ProgressPhase.Reading:
+                    LogExtraction();
+                    break;
+                case ProgressPhase.Processing:
+                    Output.Write($"Finished reading files. Processing remaining batches... {Lines:n0} lines processed; elapsed: {_phaseStopwatch.Format()}");
+                    break;
+                case ProgressPhase.Preparing:
+                    Output.Write($"Preparing addresses for sorting... elapsed: {_phaseStopwatch.Format()}");
+                    break;
+                case ProgressPhase.Sorting:
+                    Output.Write($"Sorting {_addressesToWrite:n0} addresses... elapsed: {_phaseStopwatch.Format()}");
+                    break;
+                case ProgressPhase.Writing:
+                    var written = Volatile.Read(ref _addressesWritten);
+                    var percent = _addressesToWrite == 0 ? 100 : 100.0 * written / _addressesToWrite;
+                    Output.Write($"Writing addresses: {written:n0} of {_addressesToWrite:n0} ({percent:n1}%)... elapsed: {_phaseStopwatch.Format()}");
+                    break;
+                case ProgressPhase.WritingReport:
+                    Output.Write($"Writing per-file report... elapsed: {_phaseStopwatch.Format()}");
+                    break;
+            }
+        }
+    }
+
+    private void SetPhase(ProgressPhase phase)
+    {
+        lock (_progressLock)
+        {
+            _phase = phase;
+            _phaseStopwatch.Restart();
+            Log();
+        }
+    }
+
+    private void LogExtraction()
+    {
         Output.Write($"Extraction time: {Stopwatch.Format()}");
         Output.Write($"Files parsed: {Files.Count:n0}");
 
@@ -308,7 +366,7 @@ public class AddressExtractorMonitor : IAsyncDisposable
         Output.Write($"Quick '@' scan skips: {skippedFiles:n0} files, avoided parsing {ByteExtensions.Format(savedBytes)}");
 
         Output.Write($"Addresses extracted: {_singleFileAddresses?.Count ?? Addresses.Count:n0}");
-        var rate = (long)(Lines / (Stopwatch.ElapsedMilliseconds / 1000.0));
+        var rate = Stopwatch.ElapsedMilliseconds == 0 ? 0L : (long)(Lines / (Stopwatch.ElapsedMilliseconds / 1000.0));
         Output.Write($"Read lines total: {Lines:n0}");
         Output.Write($"Read lines rate: {rate:n0}/s\n");
 
@@ -317,9 +375,18 @@ public class AddressExtractorMonitor : IAsyncDisposable
 
     internal async ValueTask AwaitCompletionAsync()
     {
+        SetPhase(ProgressPhase.Processing);
         Writer.Complete();
         await Task.WhenAll(_tasks).ConfigureAwait(false);
         await Reader.Completion.ConfigureAwait(false);
+
+        lock (_progressLock)
+        {
+            Stopwatch.Stop();
+            LogExtraction();
+            _phase = ProgressPhase.ExtractionComplete;
+            Output.Write("Extraction complete.");
+        }
     }
 
     internal async ValueTask SaveAsync(CancellationToken cancellation = default)
@@ -328,7 +395,11 @@ public class AddressExtractorMonitor : IAsyncDisposable
         var report = Config.ReportFilePath;
         if (!string.IsNullOrWhiteSpace(output))
         {
+            SetPhase(ProgressPhase.Preparing);
             var sorted = _singleFileAddresses?.ToArrayAfterCompletion() ?? Addresses.Keys.ToArray();
+            _addressesToWrite = sorted.Length;
+            Volatile.Write(ref _addressesWritten, 0);
+            SetPhase(ProgressPhase.Sorting);
 
             if (sorted.Length >= ParallelSortThreshold)
             {
@@ -341,20 +412,31 @@ public class AddressExtractorMonitor : IAsyncDisposable
                 Array.Sort(sorted, StringComparer.OrdinalIgnoreCase);
             }
 
+            SetPhase(ProgressPhase.Writing);
+
             // File.WriteAllLinesAsync buffers 4 KB at a time, which is a lot of flushes across a result set this size.
             var stream = new FileStream(output, FileMode.Create, FileAccess.Write, FileShare.None, WriteBufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan);
             await using (var writer = new StreamWriter(stream, OutputEncoding, WriteBufferSize))
             {
-                foreach (var address in sorted)
+                for (var index = 0; index < sorted.Length; index++)
                 {
                     cancellation.ThrowIfCancellationRequested();
-                    await writer.WriteLineAsync(address).ConfigureAwait(false);
+                    await writer.WriteLineAsync(sorted[index]).ConfigureAwait(false);
+                    if ((index + 1) % 4096 == 0)
+                    {
+                        Volatile.Write(ref _addressesWritten, index + 1);
+                    }
                 }
+
+                Volatile.Write(ref _addressesWritten, sorted.Length);
             }
+
+            Log();
         }
 
         if (!string.IsNullOrWhiteSpace(report))
         {
+            SetPhase(ProgressPhase.WritingReport);
             var reportContent = new StringBuilder("Unique addresses per file:\n");
 
             foreach ((var file, var count) in Files.OrderByDescending(f => f.Value.Value))
@@ -364,6 +446,8 @@ public class AddressExtractorMonitor : IAsyncDisposable
 
             await File.WriteAllTextAsync(report, reportContent.ToString(), cancellation).ConfigureAwait(false);
         }
+
+        SetPhase(ProgressPhase.Complete);
     }
 
     public async ValueTask DisposeAsync()

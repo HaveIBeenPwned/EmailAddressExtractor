@@ -22,7 +22,8 @@ Anecdotally, point 1 is rarely ever true in comparison to point 2. The impact of
 
 # Email Address Rules
 
-The [portable email rules package](spec/README.md) defines whole-address validation and extraction from text.
+The [portable email rules package](spec/README.md) defines which candidates the extractor accepts and how it finds them in breach data and pastes.
+Its fixtures are not a signup or search policy: never scan a customer-entered address to look up a different mailbox.
 Copy the entire `spec` directory to give another project or agent the rules, exact JSON test cases, offline test TLD list, and license.
 
 # Contributions
@@ -53,12 +54,13 @@ Binary attachment contents are excluded; encrypted message contents are not decr
 Compound-file streams are read directly without loading attachments into memory; RTF body conversion buffers the body.
 MSG files bypass the raw `@` quick scan because encoded addresses may not contain a literal `@` in the file.
 
-Mbox mailboxes (`.mbox`) are supported without `--processAllExtensions`.
-The extractor processes messages sequentially, reading envelope senders, decoded headers, and text MIME parts (including text attachments and nested messages).
+Standalone email messages (`.eml`) and mbox mailboxes (`.mbox`) are supported without `--processAllExtensions`.
+Both readers extract addresses from decoded headers and text MIME parts (including text attachments and nested messages).
+For mbox mailboxes, the extractor also reads the envelope sender for each message.
 Base64, quoted-printable, declared character sets, and HTML character references are decoded before extraction.
 Binary attachment contents are excluded from MIME extraction.
 MIME content remains file-backed and decoded text is read line by line, rather than loading the whole mailbox into memory.
-Mbox files bypass the raw `@` quick scan because encoded addresses may not contain a literal `@` in the file.
+Both formats bypass the raw `@` quick scan because encoded addresses may not contain a literal `@` in the file.
 Malformed message sections (including unescaped `From ` lines in message bodies) are scanned as plain text with a notice, then MIME decoding resumes at the next parseable message.
 Leading fragments and files without valid mbox messages are also scanned as plain text.
 Plain-text recovery finds visible addresses but cannot guarantee recovery of MIME-encoded addresses in the damaged section.

@@ -10,10 +10,10 @@ using MimeKit.IO;
 
 namespace HaveIBeenPwned.AddressExtractor.Objects.Readers;
 
-[ExtensionTypes(".mbox")]
-internal sealed class MboxReader(string path) : ILineReader
+[ExtensionTypes(".mbox", ".eml")]
+internal sealed class MimeMailReader(string path) : ILineReader
 {
-    static MboxReader()
+    static MimeMailReader()
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
     }
@@ -32,6 +32,33 @@ internal sealed class MboxReader(string path) : ILineReader
         }
 
         // Persistent parsing keeps MIME content in file-backed substreams, including large attachments.
+        if (Path.GetExtension(path).Equals(".eml", StringComparison.OrdinalIgnoreCase))
+        {
+            var singleMessageParser = new MimeParser(stream, MimeFormat.Entity, persistent: true);
+            MimeMessage? message = null;
+            try
+            {
+                message = await singleMessageParser.ParseMessageAsync(cancellation).ConfigureAwait(false);
+            }
+            catch (FormatException)
+            {
+                Output.Notice($"Cannot parse MIME message in '{path}'; reading file as plain text.");
+            }
+
+            using (message)
+            {
+                var lines = message is null
+                    ? ReadPlainTextRangeAsync(stream, 0, stream.Length, cancellation)
+                    : ReadMessageAsync(message, cancellation);
+                await foreach (var line in lines.ConfigureAwait(false))
+                {
+                    yield return line;
+                }
+            }
+
+            yield break;
+        }
+
         var options = new ParserOptions { RespectContentLength = true };
         var parser = new MimeParser(options, stream, MimeFormat.Mbox, persistent: true);
         long? recoveryStart = null;

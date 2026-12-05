@@ -1,15 +1,24 @@
 # HIBP email address rules
 
-Copy this entire directory, including `LICENSE`, to hand the policy to another project or agent.
-It defines two operations on strings: **validate one complete address** and **extract addresses from text**.
-Choose the operation the caller needs. Never implement validation as “extraction found something.”
-For example, `Mary&Jane@example.org` is invalid as a whole address, but scanning it yields `jane@example.org`.
+**Scope:** This is the canonical HIBP contract for extracting email addresses from breach data and other unstructured text.
+To decide whether a complete candidate meets the extractor's acceptance rules, **validate the whole candidate**.
+To find addresses in a bulk file or paste, **extract addresses from text**.
+Here, “valid” means **accepted by the extractor**. It does not establish that a mailbox exists or define all valid email syntax.
 
-This is a practical policy for parsing breach data, not full RFC 5322 syntax, a mailbox existence check, or a provider's signup policy.
-It neither looks up MX records nor applies provider-specific rewrites such as removing dots or stripping `+tags`.
+The fixtures are authoritative for extraction, not for customer search or signup forms.
+Do not use the candidate validator as the sole gate for customer-entered addresses, and never scan an address field to recover a different value.
+For example, `Mary&Jane@example.org` and `o'connor@example.org` are syntactically valid unquoted addresses:
+[RFC 5322 §3.2.3](https://www.rfc-editor.org/rfc/rfc5322#section-3.2.3) permits both `&` and `'` in the local part.
+The extractor rejects both whole candidates, but a customer search should look up the supplied address, not a suffix.
+
+**Cross-project compatibility:** Every address emitted by the extractor should be searchable in HIBP.
+The converse is not required: a customer may search for an address the extractor would not discover in free text.
+
+The extractor neither looks up MX records nor applies provider-specific rewrites such as removing dots or stripping `+tags`.
 File decoding, report counts, and sorting output files are outside this contract.
+Copy this entire directory, including `LICENSE`, when sharing the extraction contract.
 
-## Validate one complete address
+## Validate one complete extraction candidate
 
 | Rule | Requirement |
 |---|---|
@@ -42,9 +51,21 @@ Do not fetch anything or merge in a system suffix list when running the cases.
 3. Validate the **entire remaining match** as above. If invalid, discard it and resume after the match.
    Do not trim punctuation or retry progressively shorter substrings.
    A comma after an address is a delimiter; a period is part of the match and can invalidate it.
-   Conversely, characters outside the candidate alphabet, such as `&`, can delimit a valid suffix of an invalid address.
+   Conversely, a character outside the candidate alphabet can delimit a suffix that the extractor accepts on its own.
 4. Return the invariant-lowercase form of each valid address once per input string.
    Output order is not significant. No results means an empty collection, not an error.
+
+**Current scanner behavior:**
+
+| Input text | Whole candidate | Scanner output |
+|---|---|---|
+| `Mary&Jane@example.org` | Reject | `jane@example.org` (required by `scan.ampersand-suffix`) |
+| `o'connor@example.org` | Reject | `connor@example.org` (same matching rule) |
+| `'a@example.org'` | Reject with quotes included | `a@example.org` (the quotes delimit prose) |
+
+Returning no match for the first two examples while preserving the quoted prose match is a proposal, not the current contract.
+Before changing the matcher, assess false positives and lost matches on representative noisy input:
+missing an address is different from attributing a breach to a different mailbox.
 
 ## Run the contract in any language
 
@@ -56,7 +77,7 @@ for instance `\\n` in JSON denotes backslash + `n`, while `\n` denotes a newline
 |---|---|
 | `id` | Stable, unique case name within its file. The prefix identifies the rule (`address`, `alias`, `domain`, `tld`, or `scan`). Report this on failure. |
 | `input` | The literal input string after JSON decoding. Do not split it or pre-normalize it. |
-| `expected` | Boolean for whole-address validation; array of exact lowercase strings for extraction. |
+| `expected` | Boolean for whole-candidate validation; array of exact lowercase strings for extraction. |
 
 ```text
 tlds = load("tlds.json")                         # case-insensitive membership
