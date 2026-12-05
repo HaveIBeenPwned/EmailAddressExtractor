@@ -88,15 +88,10 @@ public class Program
                 }
 
                 // Wait for completion
-                Output.Write("Finished reading files");
                 await monitor.AwaitCompletionAsync().ConfigureAwait(false);
-
-                // Log one last time out of the Timer loop
-                monitor.Log();
 
                 if (saveOutput || saveReport)
                 {
-                    Output.Write("Saving to disk..");
                     await monitor.SaveAsync(CancellationToken.None).ConfigureAwait(false);
                 }
             }
