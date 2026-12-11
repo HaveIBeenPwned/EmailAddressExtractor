@@ -1,5 +1,8 @@
+using System.Buffers;
 using System.Collections.Frozen;
+using System.Globalization;
 using System.Net;
+using System.Text;
 
 namespace HaveIBeenPwned.AddressExtractor;
 
@@ -107,23 +110,26 @@ public static class EmailValidation
             return false;
         }
 
-        if (!IsCharAlphanumeric(alias[0]) ||
-            (!IsCharAlphanumeric(alias[^1]) && alias[^1] is not ('_' or '-')))
+        for (var i = 0; i < alias.Length; i++)
         {
-            return false;
-        }
-
-        // We've already checked the first and last characters
-        for (var i = 1; i < alias.Length - 1; i++)
-        {
-            // Must be alphanumeric or a valid non-alphanumeric character
-            if (!IsCharValidInAlias(alias[i]))
+            var ch = alias[i];
+            if (char.IsAsciiLetterOrDigit(ch))
             {
-                return false;
+                continue;
             }
-
-            // Can't have two periods in a row
-            if (alias[i] == '.' && alias[i + 1] == '.')
+            if (!char.IsAscii(ch))
+            {
+                if (Rune.DecodeFromUtf16(alias[i..], out var rune, out var length) != OperationStatus.Done
+                    || !IsAliasWritingCharacter(rune, allowMark: i != 0))
+                {
+                    return false;
+                }
+                i += length - 1;
+                continue;
+            }
+            if (i == 0 || ch is not ('.' or '-' or '_' or '+')
+                || (i == alias.Length - 1 && ch is '.' or '+')
+                || (ch == '.' && alias[i - 1] == '.'))
             {
                 return false;
             }
@@ -142,11 +148,9 @@ public static class EmailValidation
         return IsCharAlphanumeric(input) || IsNonAlphaCharValidInDomain(input);
     }
 
-    // List of valid non-alphanumeric characters in a domain alias
-    private static bool IsNonAlphaCharValidInAlias(char input)
-    {
-        return input == '.' || input == '-' || input == '_' || input == '+';
-    }
+    internal static bool IsAliasWritingCharacter(Rune rune, bool allowMark)
+        => Rune.IsLetter(rune) || Rune.IsNumber(rune) || (allowMark && Rune.GetUnicodeCategory(rune)
+            is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark);
 
     // List of valid non-alphanumeric characters in a domain
     private static bool IsNonAlphaCharValidInDomain(char input)
@@ -154,8 +158,4 @@ public static class EmailValidation
         return input == '.' || input == '-';
     }
 
-    private static bool IsCharValidInAlias(char input)
-    {
-        return IsCharAlphanumeric(input) || IsNonAlphaCharValidInAlias(input);
-    }
 }

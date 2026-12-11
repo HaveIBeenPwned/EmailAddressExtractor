@@ -61,6 +61,10 @@
   {"id":"scan.other-backslash","input":"\\xName@example.org","expected":["xname@example.org"]},
   {"id":"scan.whitespace","input":"a@example.com\r\nb@example.org\tc@example.net","expected":["a@example.com","b@example.org","c@example.net"]},
   {"id":"scan.lowercase-and-deduplicate","input":"X_@EXAMPLE.COM x_@example.com X-@EXAMPLE.COM","expected":["x_@example.com","x-@example.com"]},
-  {"id":"scan.unicode-boundary","input":"jos\u00e9@example.com","expected":[]},
+  {"id":"scan.unicode-boundary","input":"jos\u00e9@example.com","expected":["jos\u00e9@example.com"]},
+  {"id":"scan.accented-interior","input":"FACTURACI\u00d3N@example.org facturaci\u00f3n@example.org","expected":["facturaci\u00f3n@example.org"]},
+  {"id":"scan.writing-systems","input":"\u201c\u4fe1\u7bb1@example.org\u201d\u00a0\u0921\u093e\u0915\u0967@example.org","expected":["\u4fe1\u7bb1@example.org","\u0921\u093e\u0915\u0967@example.org"]},
+  {"id":"scan.combining-mark","input":"cafe\u0301@example.org \u0301test@example.org","expected":["cafe\u0301@example.org"]},
+  {"id":"scan.supplementary-boundaries","input":"note\ud83d\ude00\ud840\udc00@example.org \ud83d\ude00@abc@example.org","expected":["\ud840\udc00@example.org","abc@example.org"]},
   {"id":"scan.invariant-case","input":"\u212a@example.org","expected":["k@example.org"]}
 ]

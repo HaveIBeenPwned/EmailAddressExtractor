@@ -18,7 +18,7 @@ public partial class AddressExtractor
     /// Email Regex pattern with simple checks and no backtrack
     /// </summary>
     [GeneratedRegex(
-        """(\\[trn])?[a-z0-9\.\-+_]+@[a-z0-9\-\.]{3,}""",
+        """(\\[trn])?(?:[\p{L}\p{M}\p{N}.\-+_]|[\uD800-\uDBFF][\uDC00-\uDFFF])+@[a-z0-9\-\.]{3,}""",
         RegexOptions.ExplicitCapture // Require naming captures; implies '(?:)' on groups. We don't make use of the groups
         | RegexOptions.IgnoreCase // Match upper and lower casing
         | RegexOptions.Compiled // Compile the nodes
@@ -109,7 +109,37 @@ public partial class AddressExtractor
             return;
         }
 
-        var enumerator = (matcher ??= CreateMatcher()).EnumerateMatches(content);
+        matcher ??= CreateMatcher();
+        // Regex categories operate on UTF-16 code units. Split at supplementary
+        // delimiters so the pair alternative in LooseMatch only sees writing characters.
+        var index = 0;
+        while (index < content.Length)
+        {
+            var offset = content[index..].IndexOfAnyInRange('\uD800', '\uDBFF');
+            if (offset < 0)
+            {
+                break;
+            }
+            index += offset;
+            if (Rune.DecodeFromUtf16(content[index..], out var rune, out var length) == OperationStatus.Done
+                && !EmailValidation.IsAliasWritingCharacter(rune, allowMark: true))
+            {
+                ExtractUnicodeSegment(matcher, content[..index], set, ref lastDomain, tlds, additions);
+                content = content[(index + length)..];
+                index = 0;
+            }
+            else
+            {
+                index += length;
+            }
+        }
+        ExtractUnicodeSegment(matcher, content, set, ref lastDomain, tlds, additions);
+    }
+
+    private static void ExtractUnicodeSegment(Regex matcher, ReadOnlySpan<char> content, HashSet<string> set,
+        ref ReadOnlyMemory<char> lastDomain, FrozenSet<string>? tlds, List<string>? additions)
+    {
+        var enumerator = matcher.EnumerateMatches(content);
         while (enumerator.MoveNext())
         {
             var candidate = content.Slice(enumerator.Current.Index, enumerator.Current.Length);
