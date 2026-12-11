@@ -23,13 +23,13 @@ Copy this entire directory, including `LICENSE`, when sharing the extraction con
 | Rule | Requirement |
 |---|---|
 | `address` | Use the entire input as given. Do not trim whitespace, strip quotes, or parse a display name. Require exactly one `@` and 3 to 255 UTF-16 code units inclusive, counting the `@`. Apply invariant lowercase before checking either side. |
-| `alias` | Before the `@`, require 1 to 64 characters. After lowercasing, the alphabet is ASCII `a-z`, `0-9`, `.`, `_`, `-`, `+`. Start with a letter or digit. End with a letter, digit, `_`, or `-`. Reject `..`. There is no other adjacency rule: `a--b`, `example._`, and `ab-.-` are valid. |
+| `alias` | Before the `@`, require 1 to 64 UTF-16 code units. After lowercasing, allow Unicode letters, marks and numbers (categories L, M and N), plus ASCII `.`, `_`, `-`, `+`. Start with a letter or number. End with a letter, mark, number, `_`, or `-`. Reject `..`. There is no other adjacency rule: `a--b`, `example._`, and `ab-.-` are valid. |
 | `domain` | After the `@`, require at least three characters and at least one dot. Require a DNS hostname, not an IP address or bracketed literal. Each dot-separated label contains 1 to 63 ASCII letters, digits, or hyphens, and starts and ends with a letter or digit. **Also reject consecutive hyphens**, even inside a label. Thus `xn--` labels are not accepted. Do not convert an internationalized domain to ASCII first. |
 | `tld` | Look up the **entire final label** in the configured TLD set, case-insensitively. A matching prefix, plausible spelling, or minimum suffix length is not enough. |
 
 The character restrictions describe the result of invariant lowercasing; they are not a pre-check rejecting every non-ASCII input.
 For example, the Kelvin sign (`U+212A`) lowercases to ASCII `k`.
-Do not use locale-specific casing, compatibility normalization, or transliteration.
+Do not use locale-specific casing, Unicode normalization, or transliteration: a decomposed accent stays decomposed.
 The reference DNS and IP checks are .NET's `Uri.CheckHostName(...) == Dns` and rejection by `IPAddress.TryParse`.
 
 Production uses the [IANA root-zone TLD list](https://data.iana.org/TLD/tlds-alpha-by-domain.txt).
@@ -40,10 +40,10 @@ Do not fetch anything or merge in a system suffix list when running the cases.
 ## Extract addresses from text
 
 1. Scan left to right for greedy, **non-overlapping** candidate matches.
-   The following is plain regex notation (not a JSON string); use invariant case-insensitive matching, with no word-boundary assertions:
+   The following is plain regex notation (not a JSON string); interpret categories by Unicode scalar value, and use invariant case-insensitive matching, with no word-boundary assertions:
 
    ```regex
-   (\\[trn])?[a-z0-9.\-+_]+@[a-z0-9.\-]{3,}
+   (\\[trn])?[\p{L}\p{M}\p{N}.\-+_]+@[a-z0-9.\-]{3,}
    ```
 
 2. The optional prefix is a literal backslash followed by `t`, `r`, or `n` (either case).
