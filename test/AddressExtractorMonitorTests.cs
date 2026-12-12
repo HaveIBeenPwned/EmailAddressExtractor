@@ -188,6 +188,27 @@ public class AddressExtractorMonitorTests
         }
     }
 
+    [TestMethod]
+    public async Task ExtractsAddressesFromNdjsonRecordsAsync()
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"{Path.GetRandomFileName()}.ndjson");
+        try
+        {
+            await File.WriteAllTextAsync(file, """
+                {"email":"Bob@example.com"}
+                {"email":null}
+                {"email":"alice@example.com","cc":"bob@example.com"}
+                """).ConfigureAwait(false);
+
+            var result = await RunMonitorAsync([file]).ConfigureAwait(false);
+            CollectionAssert.AreEqual(new[] { "alice@example.com", "bob@example.com" }, result.Addresses.ToArray());
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
     /// <summary>Writes <paramref name="content"/> to a uniquely named .txt file</summary>
     private static string WriteTempFile(byte[] content)
     {
