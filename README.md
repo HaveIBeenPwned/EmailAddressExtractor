@@ -40,6 +40,15 @@ Building and running from source requires the .NET 11 SDK.
 The extractor scans newline-delimited JSON (`.ndjson` and `.jsonl`) as plain text, one line at a time.
 It finds literal email addresses without decoding JSON escape sequences.
 
+Tableau data sources (`.tds`) and packages (`.tdsx`, including ZIP packages named `.tds`) are detected automatically.
+The extractor reads XML attributes and text, packaged CSV, TSV, text and Excel files, and text and JSON columns in every embedded `.hyper` database.
+It never follows external data connections. Legacy `.tde` extracts are skipped with a notice.
+Allow temporary disk space for the largest unpacked extract or workbook. Each is removed after reading.
+
+Only Hyper databases require Python 3.11+ on PATH and the [Tableau Hyper API](https://tableau.github.io/hyper-db/docs/installation/).
+Install it once with `python -m pip install tableauhyperapi` on Windows or `python3 -m pip install tableauhyperapi` on macOS and Linux.
+Keep `read_hyper.py` alongside the executable when copying the build. Hyper runs locally with usage telemetry disabled.
+
 Excel workbooks (`.xlsx`, macro-enabled `.xlsm`, binary `.xlsb`, and legacy binary `.xls`) are supported.
 The extractor reads text cells (including rich text) and cached text formula results across worksheets.
 For `.xlsx` and `.xlsm`, this includes shared strings and inline text; `.xls` and `.xlsb` are read row by row using ExcelDataReader, including legacy `.xls` character encodings.
