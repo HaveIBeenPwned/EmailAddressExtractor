@@ -187,8 +187,10 @@ public class AddressExtractorMonitor : IAsyncDisposable
     {
         using var stack = _stack.CreateStack("Read file");
 
-        // Office containers and MIME-encoded text can contain addresses without a literal '@' in the file.
+        // Compressed containers and encoded text can contain addresses without a literal '@' in the file.
         if (file.Length >= Config.MinimumFileSizeForAtSymbolQuickScan
+            && !file.Extension.Equals(".tds", StringComparison.OrdinalIgnoreCase)
+            && !file.Extension.Equals(".tdsx", StringComparison.OrdinalIgnoreCase)
             && !file.Extension.Equals(".xlsx", StringComparison.OrdinalIgnoreCase)
             && !file.Extension.Equals(".xlsm", StringComparison.OrdinalIgnoreCase)
             && !file.Extension.Equals(".xls", StringComparison.OrdinalIgnoreCase)
